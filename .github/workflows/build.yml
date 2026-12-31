@@ -258,6 +258,7 @@ jobs:
       image: ghcr.io/ylarod/ddk-min:android15-6.6-20260828
       options: --privileged
     steps:
+      - uses: actions/checkout@v4
       - name: Clone OneSU 2.1 + build
         shell: bash
         run: |
@@ -267,6 +268,15 @@ jobs:
           cd /tmp/onesu
           git checkout --quiet d032d74625186d76e5575aa55b13d060e4e77d76
           echo "ONESU_HEAD=$(git rev-parse HEAD)"
+          # selinux_hide + Samsung RKP: route the hook's original call through
+          # the branch stub or enabling the hide toggle recurses (stack
+          # overflow -> auto reboot).
+          patch -p1 --fuzz=3 < "$GITHUB_WORKSPACE/patch/onesu/onesu_selinux_rkp_callthru.patch"
+          grep -q 'callthru_inode_setxattr' kernel/feature/selinux_hide.c \
+            || { echo 'FATAL: OneSU inode_setxattr callthru fix missing'; exit 1; }
+          grep -q 'callthru_sel_read_sidtab_hash_stats' kernel/feature/selinux_hide.c \
+            || { echo 'FATAL: OneSU sidtab callthru fix missing'; exit 1; }
+          echo "ONESU_SELINUX_RKP_CALLTHRU_OK"
           test -f kernel/compat/defex.c || { echo 'FATAL: OneSU DEFEX compat missing'; exit 1; }
           test -f kernel/compat/kdp.c   || { echo 'FATAL: OneSU KDP compat missing'; exit 1; }
           test -f kernel/compat/rkp.c   || { echo 'FATAL: OneSU RKP compat missing'; exit 1; }
@@ -286,6 +296,11 @@ jobs:
             grep -qF "$marker" "$GITHUB_WORKSPACE/onesu-66.strings" || { echo "FATAL: marker missing: $marker"; exit 1; }
             echo "MARKER_OK: $marker"
           done
+          grep -qF "no callthru for selinux_inode_setxattr" "$GITHUB_WORKSPACE/onesu-66.strings" \
+            || { echo 'FATAL: OneSU selinux_hide RKP callthru fix not compiled in'; exit 1; }
+          grep -qF "no callthru for sel_read_sidtab_hash_stats" "$GITHUB_WORKSPACE/onesu-66.strings" \
+            || { echo 'FATAL: OneSU sidtab RKP callthru fix not compiled in'; exit 1; }
+          echo "ONESU_RKP_CALLTHRU_STRINGS_OK"
           if grep -qF "bc0cca2c7592bccf4d6f1a382844160d2ad9e8c3eeda4090b50bdbeba0e52abc" "$GITHUB_WORKSPACE/onesu-66.strings"; then
             echo "TRUSTED_SIG_OK: 0x358/bc0cca2c (one.su.kernelsu)"
           else
@@ -482,10 +497,10 @@ jobs:
           if [ ! -s "$APK" ]; then echo "::error::APK 未生成"; exit 1; fi
           echo "APK: $(stat -c%s "$APK") bytes"
           sha256sum "$APK"
-          gh release delete s25u-root-v1 --yes --cleanup-tag 2>/dev/null || true
-          gh release create s25u-root-v1 "$APK" \
-            --title "S25U UAR Root v1 (CVE-2026-143204, 6.6.127, 5 managers)" \
-            --notes "S25U (SM-S9380) only, kernel 6.6.127. CVE-2026-143204 exploit + selectable manager: KernelSU 三星 v9 (32687), BakaSU, FinaSU 2.2.3, SukiSU Nova 3.0.1, OneSU 2.1 (6.6 ko built in CI). Uninstall the old UAR console / mismatched manager before installing." \
+          gh release delete s25u-root-v2 --yes --cleanup-tag 2>/dev/null || true
+          gh release create s25u-root-v2 "$APK" \
+            --title "S25U UAR Root v2 (CVE-2026-143204, 6.6.127, 5 managers)" \
+            --notes "S25U (SM-S9380) only, kernel 6.6.127. CVE-2026-143204 exploit + selectable manager: KernelSU 三星 v9 (32687), BakaSU, FinaSU 2.2.3, SukiSU Nova 3.0.1, OneSU 2.1 (6.6 ko built in CI; v2 includes OneSU selinux_hide RKP callthru fix). Uninstall the old UAR console / mismatched manager before installing." \
             --target "$GITHUB_SHA" || { echo "::error::release 创建失败"; exit 1; }
           echo "RELEASE_OK"
-          gh release view s25u-root-v1 --json assets,url
+          gh release view s25u-root-v2 --json assets,url
