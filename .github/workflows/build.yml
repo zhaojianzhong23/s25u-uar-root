@@ -463,8 +463,11 @@ jobs:
           dex = z.read('classes.dex')
           assert b'Lcom/uar/exploit2/MainActivity;' in dex
           assert b'runExploit' in dex and b'prepareKeeperChannel' in dex
-          assert b'S25U UAR Root' in z.read('AndroidManifest.xml') or b'S25U UAR Root' in z.read('resources.arsc')
-          print('MainActivity + JNI native decls OK')
+          label_ok = any('S25U UAR Root'.encode(enc) in blob
+                         for enc in ('utf-8', 'utf-16le')
+                         for blob in (z.read('AndroidManifest.xml'), z.read('resources.arsc')))
+          assert label_ok, 'app label S25U UAR Root missing from manifest/resources'
+          print('MainActivity + JNI native decls + label OK')
           print('APK_CONTENT_VERIFIED')
           PY
 
